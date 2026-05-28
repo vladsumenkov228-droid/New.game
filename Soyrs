@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D Shooter - Командный бой 2 на 2 (7 раундов)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: Arial, sans-serif; }
+        #mainMenu {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #0a0a1a;
+            z-index: 200;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        #playMainBtn {
+            background: #2ecc40;
+            border: none;
+            color: white;
+            font-size: 28px;
+            padding: 15px 40px;
+            border-radius: 60px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: none;
+        }
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            color: white;
+            font-family: monospace;
+            z-index: 10;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+        .teamScore {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 10px;
+            color: white;
+            font-weight: bold;
+            text-align: center;
+            z-index: 10;
+            font-size: 16px;
+        }
+        .roundInfo {
+            position: absolute;
+            top: 60px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.8);
+            padding: 6px 12px;
+            border-radius: 20px;
+            color: #ffaa44;
+            font-size: 14px;
+            z-index: 10;
+        }
+        .shootBtn {
+            position: absolute;
+            bottom: 30px;
+            right: 30px;
+            width: 75px;
+            height: 75px;
+            background: rgba(255,50,50,0.9);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            font-size: 20px;
+            z-index: 20;
+            cursor: pointer;
+            border: 2px solid white;
+            user-select: none;
+        }
+        .shootBtn:active { background: #ff0000; transform: scale(0.95); }
+        .joystick-area {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            width: 120px;
+            height: 120px;
+            background: rgba(0,0,0,0.5);
+            border-radius: 50%;
+            z-index: 20;
+        }
+        .label {
+            position: absolute;
+            bottom: -22px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            font-size: 10px;
+        }
+        .turn-area {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 50%;
+            height: 100%;
+            z-index: 15;
+        }
+        @media (max-width: 600px) {
+            #playMainBtn { font-size: 20px; padding: 10px 25px; }
+            .joystick-area { width: 100px; height: 100px; }
+            .teamScore { font-size: 12px; top: 10px; right: 10px; }
+            .roundInfo { font-size: 10px; top: 50px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="mainMenu">
+        <button id="playMainBtn">🔫 ИГРАТЬ</button>
+    </div>
+    <div id="gameContainer">
+        <div id="hud">
+            ❤️ Здоровье: <span id="health">100</span> | 🔫 Убийств: <span id="kills">0</span>
+        </div>
+        <div class="teamScore" id="teamScore">
+            🔵 СИНИЕ: <span id="blueScore">0</span> &nbsp;| 🔴 КРАСНЫЕ: <span id="redScore">0</span>
+        </div>
+        <div class="roundInfo" id="roundInfo">РАУНД 1/7</div>
+        <div class="joystick-area" id="moveArea"><div class="label">ДВИЖЕНИЕ</div></div>
+        <div class="turn-area" id="turnArea"><div class="label" style="bottom: auto; top: 10px; right: 15px; left: auto;">ПОВОРОТ</div></div>
+        <div class="shootBtn" id="shootBtn">🔫</div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        window.onload = function() {
+            let health = 100;
+            let kills = 0;
+            let gameRunning = false;
+            let currentRound = 1;
+            let blueScore = 0;
+            let redScore = 0;
+            let roundActive = true;
+            
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.FogExp2(0x87CEEB, 0.003);
+            
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 200);
+            camera.position.set(0, 1.6, 0);
+            const renderer = new THREE.WebGLRenderer();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.getElementById('gameContainer').appendChild(renderer.domElement);
+            
+            const ambient = new THREE.AmbientLight(0x8c9eae, 0.8);
+            scene.add(ambient);
+            const sunLight = new THREE.DirectionalLight(0xfff5e0, 1.2);
+            sunLight.position.set(20, 30, 10);
+            scene.add(sunLight);
+            const fillLight = new THREE.PointLight(0xccaa88, 0.4);
+            fillLight.position.set(0, 5, 0);
+            scene.add(fillLight);
+            
+            // КАРТА 70x70
+            const groundMat = new THREE.MeshStandardMaterial({ color: 0xc2a575, roughness: 0.85 });
+            const ground = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), groundMat);
+            ground.rotation.x = -Math.PI/2;
+            ground.position.y = -0.2;
+            scene.add(ground);
+            
+            // УКРЫТИЯ
+            const coverMat = new THREE.MeshStandardMaterial({ color: 0x8a6e4a });
+            const covers = [
+                [-10, -10, 2, 1.5, 2], [10, -10, 2, 1.5, 2], [-10, 10, 2, 1.5, 2], [10, 10, 2, 1.5, 2],
+                [-15, -5, 2.5, 1.8, 2.5], [15, -5, 2.5, 1.8, 2.5], [-5, -15, 2.5, 1.8, 2.5], [5, -15, 2.5, 1.8, 2.5],
+                [-15, 5, 2.5, 1.8, 2.5], [15, 5, 2.5, 1.8, 2.5], [-5, 15, 2.5, 1.8, 2.5], [5, 15, 2.5, 1.8, 2.5],
+                [-20, 0, 3, 2, 3], [20, 0, 3, 2, 3], [0, -20, 3, 2, 3], [0, 20, 3, 2, 3]
+            ];
+            covers.forEach(c => {
+                const cover = new THREE.Mesh(new THREE.BoxGeometry(c[2], c[3], c[4]), coverMat);
+                cover.position.set(c[0], c[3]/2, c[1]);
+                scene.add(cover);
+            });
+            
+            // ИГРОК (синяя команда)
+            const player = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.6, 0.6), new THREE.MeshStandardMaterial({ color: 0x44aa44 }));
+            player.position.y = 0.8;
+            scene.add(player);
+            
+            // СОЮЗНИК (синий бот)
+            const ally = new THREE.Group();
+            const allyBody = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.4), new THREE.MeshStandardMaterial({ color: 0x3399ff }));
+            allyBody.position.y = 0.6;
+            ally.add(allyBody);
+            const allyHead = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 16), new THREE.MeshStandardMaterial({ color: 0xddaa88 }));
+            allyHead.position.y = 1.25;
+            ally.add(allyHead);
+            const allyHelmet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), new THREE.MeshStandardMaterial({ color: 0x2266aa }));
+            allyHelmet.position.y = 1.45;
+            allyHelmet.scale.set(1, 0.4, 1);
+            ally.add(allyHelmet);
+            scene.add(ally);
+            
+            // ВРАГИ (красная команда)
+            const enemy1 = new THREE.Group();
+            const e1Body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.4), new THREE.MeshStandardMaterial({ color: 0xcc3333 }));
+            e1Body.position.y = 0.6;
+            enemy1.add(e1Body);
+            const e1Head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 16), new THREE.MeshStandardMaterial({ color: 0xddaa88 }));
+            e1Head.position.y = 1.25;
+            enemy1.add(e1Head);
+            const e1Helmet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), new THREE.MeshStandardMaterial({ color: 0xaa3333 }));
+            e1Helmet.position.y = 1.45;
+            e1Helmet.scale.set(1, 0.4, 1);
+            enemy1.add(e1Helmet);
+            scene.add(enemy1);
+            
+            const enemy2 = new THREE.Group();
+            const e2Body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.4), new THREE.MeshStandardMaterial({ color: 0xcc3333 }));
+            e2Body.position.y = 0.6;
+            enemy2.add(e2Body);
+            const e2Head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 16), new THREE.MeshStandardMaterial({ color: 0xddaa88 }));
+            e2Head.position.y = 1.25;
+            enemy2.add(e2Head);
+            const e2Helmet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), new THREE.MeshStandardMaterial({ color: 0xaa3333 }));
+            e2Helmet.position.y = 1.45;
+            e2Helmet.scale.set(1, 0.4, 1);
+            enemy2.add(e2Helmet);
+            scene.add(enemy2);
+            
+            // Состояние ботов
+            let allyHealth = 50;
+            let enemy1Health = 50;
+            let enemy2Health = 50;
+            let allyLastShot = 0;
+            let enemy1LastShot = 0;
+            let enemy2LastShot = 0;
+            let allyBullets = [];
+            let enemyBullets = [];
+            
+            // Начальные позиции
+            function setRoundPositions() {
+                player.position.set(0, 0.8, 0);
+                playerX = 0; playerZ = 0;
+                ally.position.set(4, 0, 4);
+                enemy1.position.set(15, 0, 15);
+                enemy2.position.set(-15, 0, 15);
+                health = 100;
+                allyHealth = 50;
+                enemy1Health = 50;
+                enemy2Health = 50;
+                updateUI();
+            }
+            
+            setRoundPositions();
+            
+            function hasLineOfSight(x1, z1, x2, z2) {
+                const steps = 25;
+                for (let i = 0; i <= steps; i++) {
+                    const t = i / steps;
+                    const cx = x1 + (x2 - x1) * t;
+                    const cz = z1 + (z2 - z1) * t;
+                    for (let c of covers) {
+                        if (Math.abs(cx - c[0]) < c[2]/2 + 0.5 && Math.abs(cz - c[1]) < c[4]/2 + 0.5) return false;
+                    }
+                }
+                return true;
+            }
+            
+            function checkCollision(x, z) {
+                for (let c of covers) {
+                    if (Math.abs(x - c[0]) < c[2]/2 + 0.6 && Math.abs(z - c[1]) < c[4]/2 + 0.6) return true;
+                }
+                return Math.abs(x) > 33 || Math.abs(z) > 33;
+            }
+            
+            function playShootSound() {
+                try {
+                    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    const oscillator = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    oscillator.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    oscillator.frequency.value = 1200;
+                    gain.gain.value = 0.2;
+                    oscillator.type = 'square';
+                    oscillator.start();
+                    gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + 0.15);
+                    oscillator.stop(audioCtx.currentTime + 0.15);
+                } catch(e) {}
+            }
+            
+            function endRound(winner) {
+                if (!roundActive) return;
+                roundActive = false;
+                if (winner === 'blue') {
+                    blueScore++;
+                    document.getElementById('blueScore').innerText = blueScore;
+                } else {
+                    redScore++;
+                    document.getElementById('redScore').innerText = redScore;
+                }
+                if (blueScore >= 7 || redScore >= 7) {
+                    alert(blueScore >= 7 ? '🏆 ПОБЕДА СИНИХ! 🏆' : '🏆 ПОБЕДА КРАСНЫХ! 🏆');
+                    blueScore = 0; redScore = 0; currentRound = 1;
+                    document.getElementById('blueScore').innerText = '0';
+                    document.getElementById('redScore').innerText = '0';
+                }
+                if (currentRound < 7) {
+                    currentRound++;
+                    document.getElementById('roundInfo').innerHTML = `РАУНД ${currentRound}/7`;
+                    setRoundPositions();
+                    allyBullets = [];
+                    enemyBullets = [];
+                    roundActive = true;
+                } else {
+                    alert('ИГРА ЗАВЕРШЕНА! Нажмите ОК для возврата в меню.');
+                    document.getElementById('gameContainer').style.display = 'none';
+                    document.getElementById('mainMenu').style.display = 'flex';
+                    gameRunning = false;
+                }
+            }
+            
+            function updateUI() {
+                document.getElementById('health').innerText = health;
+                document.getElementById('kills').innerText = kills;
+            }
+            
+            let moveX = 0, moveY = 0;
+            let turnH = 0, turnV = 0;
+            let shooting = false;
+            let playerX = 0, playerZ = 0;
+            let playerAngle = 0;
+            let cameraPitch = 0;
+            
+            const moveArea = document.getElementById('moveArea');
+            const turnArea = document.getElementById('turnArea');
+            const shootBtn = document.getElementById('shootBtn');
+            
+            let moveTouchId = null, turnTouchId = null, lastX = 0, lastY = 0;
+            
+            moveArea.addEventListener('touchstart', e => { e.preventDefault(); if(moveTouchId===null) moveTouchId=e.touches[0].identifier; });
+            moveArea.addEventListener('touchmove', e => {
+                e.preventDefault();
+                if(!gameRunning) return;
+                for(let i=0;i<e.touches.length;i++){
+                    if(e.touches[i].identifier===moveTouchId){
+                        const rect = moveArea.getBoundingClientRect();
+                        const cx = rect.left+rect.width/2, cy = rect.top+rect.height/2;
+                        let dx = (e.touches[i].clientX-cx)/(rect.width/2);
+                        let dy = (e.touches[i].clientY-cy)/(rect.height/2);
+                        moveX = Math.min(1,Math.max(-1,dx));
+                        moveY = Math.min(1,Math.max(-1,dy));
+                        break;
+                    }
+                }
+            });
+            moveArea.addEventListener('touchend', () => { moveTouchId=null; moveX=0; moveY=0; });
+            
+            turnArea.addEventListener('touchstart', e => {
+                e.preventDefault();
+                if(turnTouchId===null){
+                    turnTouchId = e.touches[0].identifier;
+                    lastX = e.touches[0].clientX;
+                    lastY = e.touches[0].clientY;
+                }
+            });
+            turnArea.addEventListener('touchmove', e => {
+                e.preventDefault();
+                if(!gameRunning) return;
+                for(let i=0;i<e.touches.length;i++){
+                    if(e.touches[i].identifier===turnTouchId){
+                        const dx = e.touches[i].clientX - lastX;
+                        const dy = e.touches[i].clientY - lastY;
+                        turnH = -dx * 0.008;
+                        turnV = dy * 0.01;
+                        lastX = e.touches[i].clientX;
+                        lastY = e.touches[i].clientY;
+                        break;
+                    }
+                }
+            });
+            turnArea.addEventListener('touchend', () => { turnTouchId=null; turnH=0; turnV=0; });
+            
+            shootBtn.addEventListener('touchstart', e => { e.preventDefault(); shooting=true; });
+            shootBtn.addEventListener('touchend', () => { shooting=false; });
+            
+            const mainMenu = document.getElementById('mainMenu');
+            const gameContainer = document.getElementById('gameContainer');
+            
+            document.getElementById('playMainBtn').onclick = function() {
+                mainMenu.style.display = 'none';
+                gameContainer.style.display = 'block';
+                blueScore = 0; redScore = 0; currentRound = 1;
+                document.getElementById('blueScore').innerText = '0';
+                document.getElementById('redScore').innerText = '0';
+                document.getElementById('roundInfo').innerHTML = 'РАУНД 1/7';
+                setRoundPositions();
+                gameRunning = true;
+                roundActive = true;
+                kills = 0;
+                updateUI();
+            };
+            
+            let lastTime = performance.now();
+            let lastShoot = 0;
+function gameLoop() {
+    const now = performance.now();
+    let dt = Math.min(0.033, (now-lastTime)/1000);
+    lastTime = now;
+    if(dt<=0) dt=0.016;
+    
+    if(!gameRunning || health <= 0) {
+        if (health <= 0 && roundActive) {
+            endRound('red');
+            setRoundPositions();
+        }
+        renderer.render(scene, camera);
+        requestAnimationFrame(gameLoop);
+        return;
+    }
+    
+    playerAngle += turnH * 1.2;
+    cameraPitch += turnV * 0.8;
+    cameraPitch = Math.min(0.6, Math.max(-0.4, cameraPitch));
+    
+    const speed = 6;
+    let newX = playerX + (Math.sin(playerAngle)*moveY + Math.cos(playerAngle)*moveX) * speed * dt;
+    let newZ = playerZ + (Math.cos(playerAngle)*moveY - Math.sin(playerAngle)*moveX) * speed * dt;
+    if (!checkCollision(newX, newZ)) {
+        playerX = newX;
+        playerZ = newZ;
+    }
+    
+    player.position.set(playerX, 0.8, playerZ);
+    camera.position.set(playerX, 1.6, playerZ);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = playerAngle;
+    camera.rotation.x = cameraPitch;
+    camera.rotation.z = 0;
+    
+    // ДВИЖЕНИЕ СОЮЗНИКА (самостоятельно, ищет ближайшего врага)
+    let closestEnemy = null;
+    let closestDist = 999;
+    if (enemy1Health > 0) {
+        const d = Math.hypot(ally.position.x - enemy1.position.x, ally.position.z - enemy1.position.z);
+        if (d < closestDist) { closestDist = d; closestEnemy = enemy1; }
+    }
+    if (enemy2Health > 0) {
+        const d = Math.hypot(ally.position.x - enemy2.position.x, ally.position.z - enemy2.position.z);
+        if (d < closestDist) { closestDist = d; closestEnemy = enemy2; }
+    }
+    if (closestEnemy) {
+        const dx = closestEnemy.position.x - ally.position.x;
+        const dz = closestEnemy.position.z - ally.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 2) {
+            const move = 2.5 * dt;
+            let newAX = ally.position.x + (dx/dist) * move;
+            let newAZ = ally.position.z + (dz/dist) * move;
+            if (!checkCollision(newAX, newAZ)) {
+                ally.position.x = newAX;
+                ally.position.z = newAZ;
+                ally.position.x = Math.min(30, Math.max(-30, ally.position.x));
+                ally.position.z = Math.min(30, Math.max(-30, ally.position.z));
+            }
+            ally.lookAt(closestEnemy.position.x, 0.8, closestEnemy.position.z);
+        }
+    }
+    
+    // ДВИЖЕНИЕ ВРАГОВ
+    const e1Dx = playerX - enemy1.position.x;
+    const e1Dz = playerZ - enemy1.position.z;
+    const e1Dist = Math.hypot(e1Dx, e1Dz);
+    if (e1Dist > 2) {
+        const move = 2.2 * dt;
+        let newE1X = enemy1.position.x + (e1Dx/e1Dist) * move;
+        let newE1Z = enemy1.position.z + (e1Dz/e1Dist) * move;
+        if (!checkCollision(newE1X, newE1Z)) {
+            enemy1.position.x = newE1X;
+            enemy1.position.z = newE1Z;
+            enemy1.position.x = Math.min(30, Math.max(-30, enemy1.position.x));
+            enemy1.position.z = Math.min(30, Math.max(-30, enemy1.position.z));
+        }
+        enemy1.lookAt(playerX, 0.8, playerZ);
+    }
+    
+    const e2Dx = playerX - enemy2.position.x;
+    const e2Dz = playerZ - enemy2.position.z;
+    const e2Dist = Math.hypot(e2Dx, e2Dz);
+    if (e2Dist > 2) {
+        const move = 2.2 * dt;
+        let newE2X = enemy2.position.x + (e2Dx/e2Dist) * move;
+        let newE2Z = enemy2.position.z + (e2Dz/e2Dist) * move;
+        if (!checkCollision(newE2X, newE2Z)) {
+            enemy2.position.x = newE2X;
+            enemy2.position.z = newE2Z;
+            enemy2.position.x = Math.min(30, Math.max(-30, enemy2.position.x));
+            enemy2.position.z = Math.min(30, Math.max(-30, enemy2.position.z));
+        }
+        enemy2.lookAt(playerX, 0.8, playerZ);
+    }
+    
+    // СТРЕЛЬБА СОЮЗНИКА
+    let targetEnemy = null;
+    if (enemy1Health > 0 && hasLineOfSight(ally.position.x, ally.position.z, enemy1.position.x, enemy1.position.z)) targetEnemy = enemy1;
+    else if (enemy2Health > 0 && hasLineOfSight(ally.position.x, ally.position.z, enemy2.position.x, enemy2.position.z)) targetEnemy = enemy2;
+    if (targetEnemy && (now - allyLastShot) > 1200) {
+        allyLastShot = now;
+        const bullet = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshStandardMaterial({ color: 0x44aaff }));
+        bullet.position.set(ally.position.x, 1.2, ally.position.z);
+        scene.add(bullet);
+        const dirX = targetEnemy.position.x - ally.position.x;
+        const dirZ = targetEnemy.position.z - ally.position.z;
+        const len = Math.hypot(dirX, dirZ);
+        allyBullets.push({
+            mesh: bullet,
+            x: ally.position.x,
+            z: ally.position.z,
+            vx: (dirX/len) * 10,
+            vz: (dirZ/len) * 10,
+            target: targetEnemy === enemy1 ? 1 : 2,
+            life: 1
+        });
+    }
+    
+    // СТРЕЛЬБА ВРАГОВ
+    const canSeePlayer1 = hasLineOfSight(enemy1.position.x, enemy1.position.z, playerX, playerZ);
+    if (canSeePlayer1 && (now - enemy1LastShot) > 1100 && enemy1Health > 0) {
+        enemy1LastShot = now;
+        health -= 10;
+        updateUI();
+        const bullet = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshStandardMaterial({ color: 0xff4444 }));
+        bullet.position.set(enemy1.position.x, 1.2, enemy1.position.z);
+        scene.add(bullet);
+        const dirX = playerX - enemy1.position.x;
+        const dirZ = playerZ - enemy1.position.z;
+        const len = Math.hypot(dirX, dirZ);
+        enemyBullets.push({
+            mesh: bullet,
+            x: enemy1.position.x,
+            z: enemy1.position.z,
+            vx: (dirX/len) * 10,
+            vz: (dirZ/len) * 10,
+            life: 1
+        });
+        if (health <= 0 && roundActive) endRound('red');
+    }
+    
+    const canSeePlayer2 = hasLineOfSight(enemy2.position.x, enemy2.position.z, playerX, playerZ);
+    if (canSeePlayer2 && (now - enemy2LastShot) > 1100 && enemy2Health > 0) {
+        enemy2LastShot = now;
+        health -= 10;
+        updateUI();
+        const bullet = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshStandardMaterial({ color: 0xff4444 }));
+        bullet.position.set(enemy2.position.x, 1.2, enemy2.position.z);
+        scene.add(bullet);
+        const dirX = playerX - enemy2.position.x;
+        const dirZ = playerZ - enemy2.position.z;
+        const len = Math.hypot(dirX, dirZ);
+        enemyBullets.push({
+            mesh: bullet,
+            x: enemy2.position.x,
+            z: enemy2.position.z,
+            vx: (dirX/len) * 10,
+            vz: (dirZ/len) * 10,
+            life: 1
+        });
+        if (health <= 0 && roundActive) endRound('red');
+    }
+    
+    // ОБНОВЛЕНИЕ ПУЛЬ СОЮЗНИКА
+    for(let i = 0; i < allyBullets.length; i++) {
+        const b = allyBullets[i];
+        b.x += b.vx * dt;
+        b.z += b.vz * dt;
+        b.mesh.position.set(b.x, 1.2, b.z);
+        b.life -= dt;
+        if (b.life < 0 || Math.abs(b.x) > 35 || Math.abs(b.z) > 35) {
+            scene.remove(b.mesh);
+            allyBullets.splice(i,1);
+            i--;
+        } else if (b.target === 1 && Math.abs(b.x - enemy1.position.x) < 0.8 && Math.abs(b.z - enemy1.position.z) < 0.8 && enemy1Health > 0) {
+            enemy1Health -= 25;
+            scene.remove(b.mesh);
+            allyBullets.splice(i,1);
+            i--;
+            if (enemy1Health <= 0) {
+                scene.remove(enemy1);
+                kills++;
+                updateUI();
+                if (enemy1Health <= 0 && enemy2Health <= 0 && roundActive) endRound('blue');
+            }
+        } else if (b.target === 2 && Math.abs(b.x - enemy2.position.x) < 0.8 && Math.abs(b.z - enemy2.position.z) < 0.8 && enemy2Health > 0) {
+            enemy2Health -= 25;
+            scene.remove(b.mesh);
+            allyBullets.splice(i,1);
+            i--;
+            if (enemy2Health <= 0) {
+                scene.remove(enemy2);
+                kills++;
+                updateUI();
+                if (enemy1Health <= 0 && enemy2Health <= 0 && roundActive) endRound('blue');
+            }
+        }
+    }
+    
+    // ОБНОВЛЕНИЕ ПУЛЬ ВРАГОВ
+    for(let i = 0; i < enemyBullets.length; i++) {
+        const b = enemyBullets[i];
+        b.x += b.vx * dt;
+        b.z += b.vz * dt;
+        b.mesh.position.set(b.x, 1.2, b.z);
+        b.life -= dt;
+        if (b.life < 0 || Math.abs(b.x) > 35 || Math.abs(b.z) > 35) {
+            scene.remove(b.mesh);
+            enemyBullets.splice(i,1);
+            i--;
+        } else if (Math.abs(b.x - playerX) < 0.8 && Math.abs(b.z - playerZ) < 0.8) {
+            scene.remove(b.mesh);
+            enemyBullets.splice(i,1);
+            i--;
+        }
+    }
+    
+    // СТРЕЛЬБА ИГРОКА
+    if(shooting && (now - lastShoot) > 200) {
+        lastShoot = now;
+        playShootSound();
+        const distToEnemy1 = Math.hypot(playerX - enemy1.position.x, playerZ - enemy1.position.z);
+        const distToEnemy2 = Math.hypot(playerX - enemy2.position.x, playerZ - enemy2.position.z);
+        if (distToEnemy1 < 6 && enemy1Health > 0) {
+            enemy1Health -= 34;
+            if (enemy1Health <= 0) {
+                scene.remove(enemy1);
+                kills++;
+                updateUI();
+                if (enemy1Health <= 0 && enemy2Health <= 0 && roundActive) endRound('blue');
+            }
+        } else if (distToEnemy2 < 6 && enemy2Health > 0) {
+            enemy2Health -= 34;
+            if (enemy2Health <= 0) {
+                scene.remove(enemy2);
+                kills++;
+                updateUI();
+                if (enemy1Health <= 0 && enemy2Health <= 0 && roundActive) endRound('blue');
+            }
+        }
+        const flash = document.createElement('div');
+        flash.style.cssText = 'position:absolute; top:50%; left:50%; width:40px; height:40px; background:radial-gradient(circle, white 0%, transparent 70%); border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; z-index:1000;';
+        document.body.appendChild(flash);
+        setTimeout(()=>flash.remove(), 50);
+    }
+    
+    renderer.render(scene, camera);
+    requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+updateUI();            
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+            
+            const crosshair = document.createElement('div');
+            crosshair.style.cssText = 'position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:4px; height:4px; background:red; border-radius:50%; border:2px solid white; z-index:1000; pointer-events:none;';
+            document.body.appendChild(crosshair);
+        };
+    </script>
+</body>
+</html>
